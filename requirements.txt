@@ -1,0 +1,2 @@
+# Runtime uses only the Python standard library.
+# No third-party Python packages are required.

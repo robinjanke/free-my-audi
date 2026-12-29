@@ -1,0 +1,22 @@
+{
+  "fat32": {
+    "filename": "control_fat32.img.xz",
+    "image_size": 67108864,
+    "sha256": "f3de918ccf57bf4c92f970d28455e8f186bd7bcef3fb806aa5d3a7a02ee2eae6",
+    "label": "MMICONTROL",
+    "filesystem": "FAT32",
+    "partition_offset_bytes": 1048576,
+    "control_path": "MMIControl/usb-cover-probe.wav",
+    "control_wav_sha256": "d1478b62f6cde68fe22fab1558867e81a0c64d148ad6d8850dd0da7eae45ece1"
+  },
+  "ext4": {
+    "filename": "control_ext4.img.xz",
+    "image_size": 67108864,
+    "sha256": "205f6a753598bf3e2d735c0bc909d92d06f2c5b5acaf24fcfbda57d6547bad26",
+    "label": "MMICONTROL",
+    "filesystem": "ext4",
+    "partition_offset_bytes": 1048576,
+    "control_path": "MMIControl/usb-cover-probe.wav",
+    "control_wav_sha256": "d1478b62f6cde68fe22fab1558867e81a0c64d148ad6d8850dd0da7eae45ece1"
+  }
+}

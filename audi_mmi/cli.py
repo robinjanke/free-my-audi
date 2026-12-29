@@ -1,0 +1,143 @@
+"""Interactive, English-language command line interface."""
+
+import argparse
+import lzma
+from pathlib import Path
+import re
+
+from . import __version__
+from .devices import DeviceDiscoveryError, Disk, list_usb_disks
+from .diagnostics import banner_summary, compare_firmware
+from .images import ImageProfile, load_profiles, verify_image
+from .writer import DiskWriteError, expected_confirmation, prepare_disk
+
+
+def _choose(prompt: str, count: int) -> int | None:
+    while True:
+        answer = input(prompt).strip()
+        if not answer:
+            return None
+        if re.fullmatch(r"[0-9]+", answer) and 1 <= int(answer) <= count:
+            return int(answer) - 1
+        print(f"Enter a number from 1 to {count}, or press Enter to cancel.")
+
+
+def _show_disk(disk: Disk, number: int) -> None:
+    gib = disk.size_bytes / (1024 ** 3)
+    print(f"  {number}. {disk.identifier}  {gib:.2f} GiB  {disk.model or 'Unknown model'}")
+    print(f"     Reported ID: {disk.serial or 'Unavailable'}")
+    print(f"     Raw path: {disk.raw_path}")
+    print(f"     Mounted paths: {', '.join(disk.mountpoints) if disk.mountpoints else 'None'}")
+
+
+def _prepare_usb(dry_run: bool) -> None:
+    profiles = load_profiles()
+    options: list[ImageProfile] = [profiles["fat32"], profiles["ext4"]]
+    print("\nControl USB profile")
+    for number, profile in enumerate(options, 1):
+        print(f"  {number}. {profile.filesystem} ({profile.label})")
+    profile_choice = _choose("Choose a profile [Enter cancels]: ", len(options))
+    if profile_choice is None:
+        return
+    profile = options[profile_choice]
+    print("Checking the bundled image before any disk operation...")
+    verify_image(profile)
+    print(f"Verified {profile.filename}: {profile.image_size / (1024 ** 2):.0f} MiB.")
+
+    disks = list_usb_disks()
+    if not disks:
+        print("No confidently identified removable USB disks were found.")
+        print("Insert a USB stick, then retry. System and ambiguous disks are excluded.")
+        return
+    print("\nRemovable USB disks")
+    for number, disk in enumerate(disks, 1):
+        _show_disk(disk, number)
+    choice = _choose("Choose the USB disk to erase [Enter cancels]: ", len(disks))
+    if choice is None:
+        return
+    disk = disks[choice]
+    print("\nWARNING: THIS ERASES THE SELECTED PHYSICAL USB DISK.")
+    _show_disk(disk, choice + 1)
+    print("Every current partition and file on this disk will become inaccessible.")
+    print("The operation is not a secure data sanitization pass.")
+    print("Disconnect other removable disks if you cannot distinguish them.")
+    if not disk.serial:
+        print("No device ID was reported. Keep this stick connected throughout the operation.")
+    phrase = expected_confirmation(disk)
+    answer = input(f"Type exactly '{phrase}' to continue: ")
+    if answer != phrase:
+        print("Cancelled. No disk was changed.")
+        return
+    prepare_disk(disk, profile, answer, dry_run=dry_run)
+    if dry_run:
+        print("Dry run complete. The selected USB disk was not changed.")
+    else:
+        print("Control USB written and read-back verification passed.")
+        print("Unplug and reinsert the stick before using it in the parked vehicle.")
+
+
+def _read_banner() -> None:
+    host = input("MMI USB-Ethernet address: ").strip()
+    if not host:
+        print("Cancelled.")
+        return
+    print("Reading the challenge banners; no response or update is sent.")
+    for row in banner_summary(host):
+        if row["status"] == "ok":
+            print(f"{row['host']}:{row['port']}: {row['build']}")
+            print(f"  SKU: {row['sku']}")
+        else:
+            print(f"{row['host']}:{row['port']}: {row['error']}")
+    print("The banner does not determine the update HWIndex or authorize a flash.")
+
+
+def _compare_firmware() -> None:
+    baseline_text = input("Baseline extracted root (ivi_root_fs and opt_ivi_fs below it): ").strip()
+    candidate_text = input("Candidate extracted root (ivi_root_fs and opt_ivi_fs below it): ").strip()
+    if not baseline_text or not candidate_text:
+        print("Cancelled.")
+        return
+    baseline_root = Path(baseline_text).expanduser()
+    candidate_root = Path(candidate_text).expanduser()
+    if not baseline_root.is_dir() or not candidate_root.is_dir():
+        print("Both extracted firmware roots must be existing directories.")
+        return
+    print("Verify the provenance and exact build of both supplied roots separately.")
+    for row in compare_firmware(baseline_root, candidate_root):
+        print(f"{row['status']:14} {row['kind']:13} {row['path']}")
+        if row["baseline"]["present"] and row["candidate"]["present"]:
+            print(f"  Baseline SHA-256: {row['baseline']['sha256']}")
+            print(f"  Candidate SHA-256: {row['candidate']['sha256']}")
+            print(f"  Build IDs: {row['baseline']['build_id']} / {row['candidate']['build_id']}")
+    print("Byte identity alone does not prove a vehicle trigger or SSH access.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="run USB selection and checks without writing a disk")
+    parser.add_argument("--version", action="version", version=__version__)
+    args = parser.parse_args()
+    print(f"Audi MMI control tool {__version__}")
+    print("Use this tool only while the vehicle is parked.")
+    try:
+        while True:
+            print("\n1. Prepare a control USB stick")
+            print("2. Read MMI build and SKU banners")
+            print("3. Compare two extracted firmware roots")
+            print("4. Exit")
+            choice = _choose("Choose an action: ", 4)
+            if choice is None or choice == 3:
+                return
+            try:
+                if choice == 0:
+                    _prepare_usb(args.dry_run)
+                elif choice == 1:
+                    _read_banner()
+                else:
+                    _compare_firmware()
+            except (DeviceDiscoveryError, DiskWriteError, OSError, ValueError,
+                    EOFError, lzma.LZMAError) as exc:
+                print(f"Operation stopped: {exc}")
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.")
