@@ -57,6 +57,8 @@ If no stick appears, disconnect other removable disks and retry. A disk without 
 
 With the vehicle parked, insert the FAT32 control stick and record the USB port, any MMI message, whether the folder and WAV appear, and whether the normal folder Play action starts the WAV. Repeat with the ext4 control stick. Prefer two separate sticks so both observations can be made in one session.
 
+The WAV is eight seconds of silence and has no embedded cover artwork. Normal playback is inaudible, shows no file-provided thumbnail, and should not crash the MMI. These images check ordinary media handling; they are not exploit payloads.
+
 These are ordinary media checks. A negative result can reflect the port, the 64 MiB image size, or partition handling. Record the exact behavior rather than treating it as proof of filesystem support or a vulnerability.
 
 ## 5. Use the read-only menu actions
