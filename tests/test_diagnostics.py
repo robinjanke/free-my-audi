@@ -74,5 +74,81 @@ class FirmwareChecks(unittest.TestCase):
                 diagnostics.compare_firmware(directory, directory)
 
 
+class ProvenanceReportChecks(unittest.TestCase):
+    @staticmethod
+    def _root(directory: Path, name: str, media: bytes, sqlite: bytes) -> Path:
+        root = directory / name
+        for relative, content in (
+            (diagnostics.MEDIA_CHAIN_FILES[0], media),
+            (diagnostics.SQLITE_VERSIONED, sqlite),
+        ):
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        return root
+
+    def test_matched_build_and_media_files_strip_banner_connection_details(self):
+        banner = b"1\n0123456789ABCDEF\nBUILD-A\nprivate-ecid\n?8ABC\n".hex().encode()
+        with patch.object(diagnostics, "_read_banner", return_value=banner):
+            rows = diagnostics.banner_summary("private-diagnostic-host", ports=(22111,))
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            emulator = self._root(base, "emulator", b"media-a", b"sqlite-a")
+            vehicle = self._root(base, "vehicle", b"media-a", b"sqlite-a")
+            report = diagnostics.build_provenance_report(
+                rows, emulator, "BUILD-A", vehicle, "BUILD-A"
+            )
+        self.assertEqual(report["banner_status"], "observed")
+        self.assertEqual(report["build_status"], "matched")
+        self.assertEqual(report["media_file_status"], "matched")
+        self.assertNotIn("private-diagnostic-host", repr(report))
+        self.assertNotIn("private-ecid", repr(report))
+
+    def test_different_build_and_media_file_are_reported_separately(self):
+        rows = [{"status": "ok", "build": "BUILD-B"}]
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            emulator = self._root(base, "emulator", b"media-a", b"sqlite-a")
+            vehicle = self._root(base, "vehicle", b"media-b", b"sqlite-a")
+            report = diagnostics.build_provenance_report(
+                rows, emulator, "BUILD-A", vehicle, "BUILD-B"
+            )
+        self.assertEqual(report["build_status"], "different")
+        self.assertEqual(report["media_file_status"], "different")
+        self.assertEqual(
+            next(row for row in report["media_files"]
+                 if row["path"] == diagnostics.MEDIA_CHAIN_FILES[0])["status"],
+            "different",
+        )
+
+    def test_missing_vehicle_root_keeps_file_identity_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            emulator = self._root(Path(directory), "emulator", b"media-a", b"sqlite-a")
+            report = diagnostics.build_provenance_report(
+                [{"status": "ok", "build": "BUILD-A"}],
+                emulator, "BUILD-A", None, "BUILD-A",
+            )
+        self.assertEqual(report["build_status"], "matched")
+        self.assertEqual(report["media_file_status"], "unknown")
+        self.assertEqual(report["media_files"], [])
+
+    def test_conflicting_or_missing_banner_keeps_build_identity_unknown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            emulator = self._root(Path(directory), "emulator", b"media-a", b"sqlite-a")
+            conflicting = diagnostics.build_provenance_report(
+                [{"status": "ok", "build": "BUILD-A"},
+                 {"status": "ok", "build": "BUILD-B"}],
+                emulator, "BUILD-A", None, "BUILD-A",
+            )
+            missing = diagnostics.build_provenance_report(
+                [], emulator, "BUILD-A", None, "BUILD-A"
+            )
+        self.assertEqual(conflicting["banner_status"], "conflicting")
+        self.assertEqual(conflicting["build_status"], "unknown")
+        self.assertIsNone(conflicting["observed_build"])
+        self.assertEqual(missing["banner_status"], "unknown")
+        self.assertEqual(missing["build_status"], "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

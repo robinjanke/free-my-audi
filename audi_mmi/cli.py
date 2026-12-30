@@ -7,7 +7,7 @@ import re
 
 from . import __version__
 from .devices import DeviceDiscoveryError, Disk, list_usb_disks
-from .diagnostics import banner_summary, compare_firmware
+from .diagnostics import banner_summary, build_provenance_report, compare_firmware
 from .images import ImageProfile, load_profiles, verify_image
 from .writer import DiskWriteError, expected_confirmation, prepare_disk
 
@@ -117,6 +117,40 @@ def _compare_firmware() -> None:
     print("Byte identity alone does not prove a vehicle trigger or SSH access.")
 
 
+def _report_build_provenance() -> None:
+    host = input("MMI diagnostic address [Enter for a recorded build]: ").strip()
+    if host:
+        banner_rows = banner_summary(host)
+    else:
+        recorded_build = input("Previously observed MMI build [Enter if unknown]: ").strip()
+        banner_rows = ([{"status": "ok", "build": recorded_build}]
+                       if recorded_build else [])
+    emulator_build = input("Emulator firmware build label [Enter if unknown]: ").strip()
+    emulator_text = input("Emulator extracted filesystem root: ").strip()
+    vehicle_build = input("Vehicle firmware root build label [Enter if unknown]: ").strip()
+    vehicle_text = input("Vehicle extracted filesystem root [Enter if unavailable]: ").strip()
+    if not emulator_text or not Path(emulator_text).expanduser().is_dir():
+        print("An existing emulator filesystem root is required.")
+        return
+    report = build_provenance_report(
+        banner_rows,
+        Path(emulator_text).expanduser(),
+        emulator_build,
+        Path(vehicle_text).expanduser() if vehicle_text else None,
+        vehicle_build,
+    )
+    print(f"Observed MMI build: {report['observed_build'] or 'Unknown'}")
+    print(f"Banner evidence: {report['banner_status']}")
+    print(f"Declared emulator build: {report['emulator_build_declared'] or 'Unknown'}")
+    print(f"Declared vehicle root build: {report['vehicle_root_build_declared'] or 'Unknown'}")
+    print(f"Build labels: {report['build_status']}")
+    print(f"Media file identity: {report['media_file_status']}")
+    for row in report["media_files"]:
+        print(f"  {row['status']:14} {row['path']}")
+    print("Root build labels are declarations. Matching labels or files do not")
+    print("establish a vehicle trigger, native code execution, or compatibility.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true",
@@ -130,17 +164,20 @@ def main() -> None:
             print("\n1. Prepare a USB stick")
             print("2. Read MMI build and SKU banners")
             print("3. Compare two extracted firmware roots")
-            print("4. Exit")
-            choice = _choose("Choose an action: ", 4)
-            if choice is None or choice == 3:
+            print("4. Report build and firmware provenance")
+            print("5. Exit")
+            choice = _choose("Choose an action: ", 5)
+            if choice is None or choice == 4:
                 return
             try:
                 if choice == 0:
                     _prepare_usb(args.dry_run)
                 elif choice == 1:
                     _read_banner()
-                else:
+                elif choice == 2:
                     _compare_firmware()
+                else:
+                    _report_build_provenance()
             except (DeviceDiscoveryError, DiskWriteError, OSError, ValueError,
                     EOFError, lzma.LZMAError) as exc:
                 print(f"Operation stopped: {exc}")

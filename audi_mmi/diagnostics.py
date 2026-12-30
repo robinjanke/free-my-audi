@@ -33,6 +33,7 @@ ROUTE_FILES = (
 )
 SQLITE_VERSIONED = "ivi_root_fs/usr/lib/libsqlite3.so.0.8.6"
 SQLITE_SONAME = "ivi_root_fs/usr/lib/libsqlite3.so.0"
+MEDIA_CHAIN_FILES = (CORE_FILES[0], SQLITE_VERSIONED)
 
 
 def _parse_banner(wire: bytes) -> dict[str, str]:
@@ -217,3 +218,60 @@ def compare_firmware(baseline_root: str | Path, candidate_root: str | Path) -> l
                 "candidate": candidate,
             })
     return rows
+
+
+def build_provenance_report(
+    banner_rows: Iterable[dict],
+    emulator_root: str | Path,
+    emulator_build: str | None,
+    vehicle_root: str | Path | None = None,
+    vehicle_build: str | None = None,
+) -> dict:
+    """Summarize declared build labels and media file identity without writes.
+
+    Build labels supplied for extracted roots are operator declarations, not
+    authenticated metadata. An identical label or file hash does not establish
+    a reachable input path or code execution on the vehicle.
+    """
+    observed_builds = {
+        build.strip()
+        for row in banner_rows
+        if row.get("status") == "ok"
+        if isinstance(build := row.get("build"), str) and build.strip()
+    }
+    observed_build = next(iter(observed_builds)) if len(observed_builds) == 1 else None
+    emulator_build = emulator_build.strip() if emulator_build else None
+    vehicle_build = vehicle_build.strip() if vehicle_build else None
+    if not observed_build or not emulator_build or not vehicle_build:
+        build_status = "unknown"
+    elif observed_build == emulator_build == vehicle_build:
+        build_status = "matched"
+    else:
+        build_status = "different"
+
+    file_rows: list[dict] = []
+    file_status = "unknown"
+    emulator_path = Path(emulator_root).expanduser()
+    vehicle_path = Path(vehicle_root).expanduser() if vehicle_root else None
+    if emulator_path.is_dir() and vehicle_path is not None and vehicle_path.is_dir():
+        file_rows = [
+            row for row in compare_firmware(emulator_path, vehicle_path)
+            if row["path"] in MEDIA_CHAIN_FILES
+        ]
+        if any(row["status"] == "different" for row in file_rows):
+            file_status = "different"
+        elif len(file_rows) == len(MEDIA_CHAIN_FILES) and all(
+            row["status"] == "identical" for row in file_rows
+        ):
+            file_status = "matched"
+
+    return {
+        "observed_build": observed_build,
+        "banner_status": ("conflicting" if len(observed_builds) > 1
+                          else "observed" if observed_build else "unknown"),
+        "emulator_build_declared": emulator_build,
+        "vehicle_root_build_declared": vehicle_build,
+        "build_status": build_status,
+        "media_file_status": file_status,
+        "media_files": file_rows,
+    }

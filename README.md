@@ -75,6 +75,8 @@ The banner action asks for the address of an already connected MMI diagnostic li
 
 The file comparison action asks for two separately extracted filesystem roots. It reports hashes, sizes, and ELF build IDs for selected native components and route configuration files. Confirm the provenance of each input yourself; file identity does not establish reachability or exploitability.
 
+The build and firmware provenance report combines a build read from the existing diagnostic banner action, or a previously recorded build string, with declared build labels and a read-only comparison of extracted media and SQLite files. The vehicle filesystem root is optional. If it is unavailable, the file identity result is `unknown`. Root build labels are supplied by the operator and are not authenticated by this tool. Even `matched` means only that the supplied labels or files agree; it does not prove that the emulator represents the vehicle or that USB content can execute code.
+
 ## Security research leads
 
 These are research tracks, not validated vehicle exploits. A CVE or code match alone does not establish a reachable input, code execution, or SSH access.
