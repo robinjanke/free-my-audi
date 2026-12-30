@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the two harmless, whole-disk USB control images.
+"""Build harmless, whole-disk USB control and selection-diagnostic images.
 
 This build tool only creates regular files below ``assets``. It never opens a
 physical disk. It requires mkfs.fat, mmd, mcopy, and mke2fs on the build host;
@@ -12,6 +12,7 @@ import hashlib
 import json
 import lzma
 import os
+import argparse
 from pathlib import Path
 import shutil
 import struct
@@ -31,6 +32,12 @@ PARTITION_OFFSET = PARTITION_START_SECTORS * 512
 PARTITION_SIZE = DISK_SIZE - PARTITION_OFFSET
 FIXED_TIME = 1609459200  # 2021-01-01 00:00:00 UTC
 EXT4_UUID = "56bd91a0-70aa-4ba3-b097-216017b288a1"
+SQL_SELECTION_UUID = "56bd91a0-70aa-4ba3-b097-216017b288a2"
+SQL_SELECTION_LABEL = "MMISQLPROBE"
+SQL_REFERENCE_DIR = "SQLREF7D31"
+SQL_CANDIDATE_DIR = 'x" OR fo.foldername=\'SQLREF7D31\' OR "y" LIKE "'
+SQL_REFERENCE_PATH = f"MMIControl/{SQL_REFERENCE_DIR}/reference-track.wav"
+SQL_CANDIDATE_PATH = f"MMIControl/{SQL_CANDIDATE_DIR}/candidate-track.wav"
 
 
 def sha256_file(path: Path) -> str:
@@ -66,6 +73,30 @@ def make_source_tree(work: Path) -> Path:
     target.chmod(0o755)
     (target / "usb-cover-probe.wav").chmod(0o644)
     for path in (source, target, target / "usb-cover-probe.wav"):
+        os.utime(path, (FIXED_TIME, FIXED_TIME))
+    return source
+
+
+def make_sql_selection_source_tree(work: Path) -> Path:
+    """Two ordinary WAV folders for a read-only selection comparison."""
+    source = work / "source"
+    parent = source / "MMIControl"
+    reference = parent / SQL_REFERENCE_DIR
+    candidate = parent / SQL_CANDIDATE_DIR
+    if len(SQL_CANDIDATE_DIR.encode("utf-8")) > 255 or any(
+        character in SQL_CANDIDATE_DIR for character in ("/", "\x00", "%", "_", "\\")
+    ):
+        raise RuntimeError("Invalid ext4 SQL-selection diagnostic folder name")
+    reference.mkdir(parents=True)
+    candidate.mkdir()
+    shutil.copyfile(WAV, reference / "reference-track.wav")
+    shutil.copyfile(WAV, candidate / "candidate-track.wav")
+    for path in (source, parent, reference, candidate):
+        path.chmod(0o755)
+    for path in (reference / "reference-track.wav", candidate / "candidate-track.wav"):
+        path.chmod(0o644)
+    for path in (source, parent, reference, candidate,
+                 reference / "reference-track.wav", candidate / "candidate-track.wav"):
         os.utime(path, (FIXED_TIME, FIXED_TIME))
     return source
 
@@ -142,21 +173,22 @@ def make_fat32_partition(work: Path, source: Path) -> Path:
     return image
 
 
-def make_ext4_partition(work: Path, source: Path) -> Path:
+def make_ext4_partition(work: Path, source: Path, *, label: str = "MMICONTROL",
+                        uuid: str = EXT4_UUID) -> Path:
     image = work / "ext4.partition"
     with image.open("wb") as target:
         target.truncate(PARTITION_SIZE)
     run(executable("AUDI_MKE2FS", "mke2fs", "mkfs.ext4"),
-        "-q", "-F", "-t", "ext4", "-b", "4096", "-L", "MMICONTROL",
-        "-U", EXT4_UUID, "-d", str(source),
+        "-q", "-F", "-t", "ext4", "-b", "4096", "-L", label,
+        "-U", uuid, "-d", str(source),
         "-O", "^metadata_csum,^64bit,^orphan_file",
         "-E", "lazy_itable_init=0,lazy_journal_init=0,root_owner=0:0",
         str(image), extra_env={"E2FSPROGS_FAKE_TIME": str(FIXED_TIME)})
-    normalize_ext4_metadata(image)
+    normalize_ext4_metadata(image, uuid)
     return image
 
 
-def normalize_ext4_metadata(path: Path) -> None:
+def normalize_ext4_metadata(path: Path, uuid: str = EXT4_UUID) -> None:
     """Normalize mke2fs's random hash seed and imported inode times.
 
     The fixture has a single small inode group and no indexed directories.
@@ -178,7 +210,7 @@ def normalize_ext4_metadata(path: Path) -> None:
         if not (128 <= inode_size <= 1024 and 0 < table_block * block_size < PARTITION_SIZE):
             raise RuntimeError("Unexpected ext4 inode table")
         disk.seek(1024 + 236)
-        disk.write(bytes.fromhex(EXT4_UUID.replace("-", "")))
+        disk.write(bytes.fromhex(uuid.replace("-", "")))
         for inode in range(1, min(inode_count, 256) + 1):
             offset = table_block * block_size + (inode - 1) * inode_size
             disk.seek(offset)
@@ -188,10 +220,11 @@ def normalize_ext4_metadata(path: Path) -> None:
                 disk.write(struct.pack("<III", FIXED_TIME, FIXED_TIME, FIXED_TIME))
 
 
-def make_mbr_disk(work: Path, partition: Path, partition_type: int, name: str) -> Path:
+def make_mbr_disk(work: Path, partition: Path, partition_type: int, name: str,
+                  serial: int) -> Path:
     image = work / f"{name}.img"
     mbr = bytearray(512)
-    struct.pack_into("<I", mbr, 440, 0xA6D10001 if name == "fat32" else 0xA6D10002)
+    struct.pack_into("<I", mbr, 440, serial)
     mbr[446:462] = struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", partition_type,
                                b"\xfe\xff\xff", PARTITION_START_SECTORS,
                                PARTITION_SIZE // 512)
@@ -211,39 +244,64 @@ def compress_image(image: Path, destination: Path) -> None:
         shutil.copyfileobj(source, target, MIB)
 
 
-def build() -> None:
+def build(profiles: tuple[str, ...] = ("fat32", "ext4", "sql_selection")) -> None:
     if sha256_file(WAV) != WAV_SHA256:
         raise RuntimeError("assets/control.wav does not match the reviewed silent WAV")
     ASSETS.mkdir(exist_ok=True)
-    manifest = {}
+    manifest_path = ASSETS / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
     with tempfile.TemporaryDirectory(prefix="audi-control-images-") as temp:
         work = Path(temp)
-        for name, fs, ptype, builder in (
-            ("fat32", "FAT32", 0x0C, make_fat32_partition),
-            ("ext4", "ext4", 0x83, make_ext4_partition),
-        ):
-            source = make_source_tree(work / name)
-            partition = builder(work / name, source)
-            image = make_mbr_disk(work / name, partition, ptype, name)
+        for name in profiles:
+            if name == "fat32":
+                source = make_source_tree(work / name)
+                partition = make_fat32_partition(work / name, source)
+                fs, ptype, label, serial = "FAT32", 0x0C, "MMICONTROL", 0xA6D10001
+            elif name == "ext4":
+                source = make_source_tree(work / name)
+                partition = make_ext4_partition(work / name, source)
+                fs, ptype, label, serial = "ext4", 0x83, "MMICONTROL", 0xA6D10002
+            elif name == "sql_selection":
+                source = make_sql_selection_source_tree(work / name)
+                partition = make_ext4_partition(work / name, source,
+                                                label=SQL_SELECTION_LABEL,
+                                                uuid=SQL_SELECTION_UUID)
+                fs, ptype, label, serial = "ext4", 0x83, SQL_SELECTION_LABEL, 0xA6D10003
+            else:
+                raise ValueError(f"Unknown image profile: {name}")
+            image = make_mbr_disk(work / name, partition, ptype, name, serial)
             compressed = ASSETS / f"control_{name}.img.xz"
             compress_image(image, compressed)
             compressed.chmod(0o644)
-            manifest[name] = {
+            entry = {
                 "filename": compressed.name,
                 "image_size": DISK_SIZE,
                 "sha256": sha256_file(image),
-                "label": "MMICONTROL",
+                "label": label,
                 "filesystem": fs,
                 "partition_offset_bytes": PARTITION_OFFSET,
-                "control_path": WAV_DEST,
-                "control_wav_sha256": WAV_SHA256,
             }
-    manifest_path = ASSETS / "manifest.json"
+            if name == "sql_selection":
+                entry.update({
+                    "reference_folder": f"MMIControl/{SQL_REFERENCE_DIR}",
+                    "candidate_folder": f"MMIControl/{SQL_CANDIDATE_DIR}",
+                    "reference_path": SQL_REFERENCE_PATH,
+                    "candidate_path": SQL_CANDIDATE_PATH,
+                    "control_wav_sha256": WAV_SHA256,
+                })
+            else:
+                entry.update({"control_path": WAV_DEST, "control_wav_sha256": WAV_SHA256})
+            manifest[name] = entry
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     manifest_path.chmod(0o644)
-    for name, info in manifest.items():
+    for name in profiles:
+        info = manifest[name]
         print(f"{name}: {info['image_size']} bytes, SHA-256 {info['sha256']}")
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=("fat32", "ext4", "sql_selection"),
+                        help="build only the selected profile and preserve other manifest entries")
+    args = parser.parse_args()
+    build((args.profile,) if args.profile else ("fat32", "ext4", "sql_selection"))

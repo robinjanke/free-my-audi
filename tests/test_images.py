@@ -1,4 +1,4 @@
-"""Integrity checks for the shipped, harmless USB control images."""
+"""Integrity checks for the shipped USB images."""
 
 import hashlib
 import json
@@ -15,7 +15,7 @@ class ImageIntegrityTests(unittest.TestCase):
     def test_control_images(self) -> None:
         profiles = json.loads((ASSETS / "manifest.json").read_text(encoding="utf-8"))
         wav = (ASSETS / "control.wav").read_bytes()
-        self.assertEqual(set(profiles), {"fat32", "ext4"})
+        self.assertEqual(set(profiles), {"fat32", "ext4", "sql_selection"})
 
         for name, profile in profiles.items():
             with self.subTest(profile=name):
@@ -39,6 +39,11 @@ class ImageIntegrityTests(unittest.TestCase):
                 else:
                     self.assertEqual(image[450], 0x83)
                     self.assertEqual(image[start + 1024 + 56:start + 1024 + 58], b"\x53\xef")
+                    if name == "sql_selection":
+                        for item in (profile["reference_folder"].split("/")[-1],
+                                     profile["candidate_folder"].split("/")[-1],
+                                     "reference-track.wav", "candidate-track.wav"):
+                            self.assertIn(item.encode("utf-8"), image[start:start + length])
 
 
 if __name__ == "__main__":

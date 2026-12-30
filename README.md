@@ -2,7 +2,7 @@
 
 ![Original illustration of a generic infotainment display, USB drive, and wireless connections](docs/repository-cover.png)
 
-This repository provides an interactive tool for preparing ordinary USB control media and collecting read-only diagnostics. The bundled media contain a silent WAV file. The research leads below are not automated exploits, and this tool does not install firmware or provide SSH access.
+This repository provides an interactive tool for preparing USB control media, testing a read-only media-selection difference, and collecting diagnostics. The bundled media contain silent WAV files. The research leads below are not automated code-execution exploits, and this tool does not install firmware or provide SSH access.
 
 ## 1. Get the code
 
@@ -35,9 +35,9 @@ python3 -m venv .venv
 
 The dry run lets you inspect profiles and available USB devices without writing to a disk. Press Enter to cancel a selection or choose Exit from the main menu.
 
-## 3. Prepare a control USB stick
+## 3. Prepare a USB stick
 
-Use a disposable USB stick with at least 64 MiB of space. The menu offers a FAT32 baseline and a separate ext4 control profile. Both are bundled as whole-disk images and contain MMIControl/usb-cover-probe.wav. Windows and macOS do not need an ext4 formatter.
+Use a disposable USB stick with at least 64 MiB of space. The menu offers a FAT32 baseline, an ext4 control, and a separate experimental ext4 selection diagnostic. They are bundled as whole-disk images. The two controls contain `MMIControl/usb-cover-probe.wav`. Windows and macOS do not need an ext4 formatter.
 
 For a real write, start an elevated terminal:
 
@@ -47,7 +47,7 @@ For a real write, start an elevated terminal:
 | macOS | Run `sudo .venv/bin/python main.py` | `diskutil` and raw disk access |
 | Linux | Run `sudo .venv/bin/python main.py` | `lsblk`, `umount`, and raw disk access |
 
-Choose Prepare a control USB stick, select a profile, and select the numbered physical USB disk. The tool shows its size, model, reported device ID, raw path, and volumes. It rejects disks it cannot confidently classify as removable USB media.
+Choose Prepare a USB stick, select a profile, and select the numbered physical USB disk. The tool shows its size, model, reported device ID, raw path, and volumes. It rejects disks it cannot confidently classify as removable USB media.
 
 Before writing, it verifies the bundled image and asks you to type ERASE followed by the exact disk identifier. This replaces the partition table and makes the old files inaccessible. It is not a secure data sanitization pass. After writing, the tool reads back the image and checks its SHA-256. Unplug and reinsert the stick when it finishes.
 
@@ -61,7 +61,15 @@ The WAV is eight seconds of silence and has no embedded cover artwork. Normal pl
 
 These are ordinary media checks. A negative result can reflect the port, the 64 MiB image size, or partition handling. Record the exact behavior rather than treating it as proof of filesystem support or a vulnerability.
 
-## 5. Use the read-only menu actions
+## 5. Test the experimental selection diagnostic
+
+After the ext4 control works, write the **ext4 selection diagnostic** to a separate disposable stick. It contains two sibling folders under `MMIControl`: `SQLREF7D31` has `reference-track.wav`, and the test folder whose name begins `x" OR` has `candidate-track.wav`. Both files contain the same eight seconds of silence. The unusual folder name is intended to change only a media-selection `SELECT` condition; the image contains no malformed filesystem or FTS5 database.
+
+With the vehicle parked, first confirm that both folders and both titles appear in the normal folder browser. Open the test folder and tap `candidate-track` to check ordinary file playback. Then use **Play on the `SQLREF7D31` folder** and note the displayed title. Finally, use **Play on the test folder itself** and note the displayed title and what Next selects. Do not substitute tapping the title for this last folder-level action.
+
+If folder-level Play on the test folder selects `reference-track`, that supports a media-selection query difference. It does not show memory corruption, code execution, or SSH access. If the test folder selects `candidate-track`, plays nothing, or is not shown, the result is inconclusive; indexing, filtering, and software differences could explain it. Record the exact on-screen behavior for both folder actions.
+
+## 6. Use the read-only menu actions
 
 The banner action asks for the address of an already connected MMI diagnostic link, then reads build and SKU fields. It sends no challenge response and does not display the device ECID. A banner alone cannot establish update compatibility.
 
@@ -74,7 +82,7 @@ These are research tracks, not validated vehicle exploits. A CVE or code match a
 | External input | Lead | Current evidence limit |
 | --- | --- | --- |
 | USB filesystem mount | ext4 CVE-2016-10208 and CVE-2018-10878 | Kernel-code and isolated VM checks exist; a complete product mount and code execution are unproven. |
-| USB media folders | Unassigned folder-path SQL construction issue; SQLite FTS5 CVE-2026-11824 | Separate lab checks show unsafe SQL construction and an FTS5 heap overwrite. The complete USB-to-database chain is unproven. |
+| USB media folders | Unassigned folder-path SQL construction issue; SQLite FTS5 CVE-2026-11824 | The optional USB image checks only a read-only selection difference. Separate lab checks show an FTS5 heap overwrite; the complete USB-to-database chain is unproven. |
 | USB media files | Unassigned JPEG/EXIF and MP2 decoder findings | Isolated decoder faults exist; a normal USB media route to those faults is unproven. |
 | USB or phone images | libwebp CVE-2023-4863 | Older decoder code matches; checked image paths do not establish a reachable WebP input. |
 | Phone projection over Wi-Fi | AirPlay CVE-2025-24132 | An isolated authenticated receiver test reached a stack-protection abort; no live trigger or code execution is established. |
@@ -83,7 +91,7 @@ These are research tracks, not validated vehicle exploits. A CVE or code match a
 | Phone metadata or USB content | Chromium/CEF CVE-2020-6468 and CVE-2020-16009 | Version leads only; no reachable attacker-controlled HTML or JavaScript entry point has been established. |
 | Bluetooth contacts | Unassigned OPP contact-photo and path-handling findings | The relevant product path and a useful code-execution effect remain unproven. |
 
-The shipped USB images are benign controls. They do not contain malformed filesystem structures, exploit files, or payloads for the leads above.
+The shipped USB images contain two ordinary controls and one read-only selection diagnostic. They do not contain malformed filesystem structures, a damaged FTS5 database, or code-execution payloads.
 
 ## Verify or rebuild
 

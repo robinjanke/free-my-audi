@@ -18,5 +18,18 @@
     "partition_offset_bytes": 1048576,
     "control_path": "MMIControl/usb-cover-probe.wav",
     "control_wav_sha256": "d1478b62f6cde68fe22fab1558867e81a0c64d148ad6d8850dd0da7eae45ece1"
+  },
+  "sql_selection": {
+    "filename": "control_sql_selection.img.xz",
+    "image_size": 67108864,
+    "sha256": "e75be3b3c7e030ac4cb86452fa14c122b92aa8f7f76e146a05f7904f716838e9",
+    "label": "MMISQLPROBE",
+    "filesystem": "ext4",
+    "partition_offset_bytes": 1048576,
+    "reference_folder": "MMIControl/SQLREF7D31",
+    "candidate_folder": "MMIControl/x\" OR fo.foldername='SQLREF7D31' OR \"y\" LIKE \"",
+    "reference_path": "MMIControl/SQLREF7D31/reference-track.wav",
+    "candidate_path": "MMIControl/x\" OR fo.foldername='SQLREF7D31' OR \"y\" LIKE \"/candidate-track.wav",
+    "control_wav_sha256": "d1478b62f6cde68fe22fab1558867e81a0c64d148ad6d8850dd0da7eae45ece1"
   }
 }

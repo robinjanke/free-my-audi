@@ -1,4 +1,4 @@
-"""Read and validate the bundled whole-disk control image manifest."""
+"""Read and validate the bundled whole-disk USB image manifest."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +33,7 @@ def load_profiles() -> dict[str, ImageProfile]:
     if not isinstance(payload, dict):
         raise ValueError("Invalid image manifest")
     profiles: dict[str, ImageProfile] = {}
-    for key in ("fat32", "ext4"):
+    for key in ("fat32", "ext4", "sql_selection"):
         entry = payload.get(key)
         if not isinstance(entry, dict):
             raise ValueError(f"Missing {key} image profile")

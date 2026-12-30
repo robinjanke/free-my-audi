@@ -32,14 +32,19 @@ def _show_disk(disk: Disk, number: int) -> None:
 
 def _prepare_usb(dry_run: bool) -> None:
     profiles = load_profiles()
-    options: list[ImageProfile] = [profiles["fat32"], profiles["ext4"]]
-    print("\nControl USB profile")
+    options: list[ImageProfile] = [profiles[key] for key in ("fat32", "ext4", "sql_selection")]
+    print("\nUSB profile")
     for number, profile in enumerate(options, 1):
-        print(f"  {number}. {profile.filesystem} ({profile.label})")
+        purpose = " — experimental selection diagnostic" if profile.key == "sql_selection" else " — control media"
+        print(f"  {number}. {profile.filesystem} ({profile.label}){purpose}")
     profile_choice = _choose("Choose a profile [Enter cancels]: ", len(options))
     if profile_choice is None:
         return
     profile = options[profile_choice]
+    if profile.key == "sql_selection":
+        print("This profile tests a read-only media selection difference.")
+        print("It does not test FTS5 memory corruption or provide SSH access.")
+        print("Use it only while parked; unexpected media behavior is possible.")
     print("Checking the bundled image before any disk operation...")
     verify_image(profile)
     print(f"Verified {profile.filename}: {profile.image_size / (1024 ** 2):.0f} MiB.")
@@ -72,7 +77,7 @@ def _prepare_usb(dry_run: bool) -> None:
     if dry_run:
         print("Dry run complete. The selected USB disk was not changed.")
     else:
-        print("Control USB written and read-back verification passed.")
+        print("USB image written and read-back verification passed.")
         print("Unplug and reinsert the stick before using it in the parked vehicle.")
 
 
@@ -122,7 +127,7 @@ def main() -> None:
     print("Use this tool only while the vehicle is parked.")
     try:
         while True:
-            print("\n1. Prepare a control USB stick")
+            print("\n1. Prepare a USB stick")
             print("2. Read MMI build and SKU banners")
             print("3. Compare two extracted firmware roots")
             print("4. Exit")
